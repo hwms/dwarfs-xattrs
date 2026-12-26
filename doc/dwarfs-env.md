@@ -40,10 +40,9 @@ boolean options). The following options are supported:
 
 The `DWARFS_LOG_MEMORY_USAGE` environment variable can be set to a
 file path to enable logging of memory usage statistics in TSV format.
-It will log `total` (i.e. `anon` + `file`), `anon`, `file`, and
-`allocated` memory usage in bytes over time. The `allocated` column
-is only present if DwarFS was build against `jemalloc`. This currently
-only works for `mkdwarfs`.
+It logs `total`, `anon`, `file`, `swap` and `allocated` memory usage
+in bytes over time. Unavailable counters are zero. This currently only
+works for `mkdwarfs`.
 
 ### SOURCE\_DATE\_EPOCH
 

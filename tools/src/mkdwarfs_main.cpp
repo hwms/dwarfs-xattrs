@@ -1199,6 +1199,8 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
   }
 
   std::filesystem::path path(path_str);
+  // The reader keeps a reference to its logger until the scan is done.
+  std::optional<stream_logger> input_lgr;
   std::unique_ptr<writer::input_entry_reader> input_list_reader;
   std::optional<std::vector<std::filesystem::path>> plain_input_list;
   std::unique_ptr<std::istringstream> plain_stream_holder;
@@ -1242,10 +1244,10 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
       stream = std::move(ifs);
     }
 
-    stream_logger input_lgr(iol.term, iol.err, *iol.os);
+    input_lgr.emplace(iol.term, iol.err, *iol.os);
     try {
       input_list_reader = writer::input_entry_reader_factory::create(
-          input_list_format_str, input_lgr, *iol.os, std::move(stream), path);
+          input_list_format_str, *input_lgr, *iol.os, std::move(stream), path);
     } catch (std::exception const& e) {
       iol.err << "error: cannot read input list: " << e.what() << "\n";
       return 1;
@@ -1313,7 +1315,8 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
     rw_opts.no_check = no_check;
   }
 
-  options.hash_files = !no_dedupe && !(dedup_global != "off" && !file_dedup);
+  options.hash_files = !no_dedupe &&
+                       (dedup_global.empty() || dedup_global == "off" || file_dedup);
 
   if (vm.count("max-similarity-size")) {
     auto size = parse_size_with_unit(max_similarity_size);
@@ -1487,7 +1490,7 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
 
     if (auto file = iol.os->getenv("DWARFS_LOG_MEMORY_USAGE")) {
       auto const header = std::initializer_list<std::string_view>{
-          "total"sv, "anon"sv, "file"sv, "allocated"sv};
+          "total"sv, "anon"sv, "file"sv, "swap"sv, "allocated"sv};
       mem_logger = std::make_shared<time_value_tsv_logger>(
           iol.file->open_output(*file), header);
     }
@@ -1501,7 +1504,7 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
       auto const mem = get_self_memory_usage(mem_usage_mode);
       if (mem_logger) {
         mem_logger->log(mem.total.value_or(0), mem.anon.value_or(0),
-                        mem.file.value_or(0),
+                        mem.file.value_or(0), mem.swap.value_or(0),
                         get_allocated_memory().value_or(0));
       }
       return mem.total.value_or(0);
