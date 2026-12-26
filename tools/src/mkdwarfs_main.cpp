@@ -1933,7 +1933,6 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
 
     if (!dedup_global.empty() && dedup_global != "off") {
       sf_config.global_dedup_persist_dir = options.checkpoint.dir;
-      sf_config.global_dedup_resume = checkpoint_resume;
 
       // Periodically checkpoint the block-building phase as well, so an
       // interrupted build does not have to recompress already-written
@@ -2026,6 +2025,8 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
           }
           resuming_output = true;
           resume_image_size = st.image_size;
+          sf_config.global_dedup_resume = true;
+          sf_config.global_dedup_resume_offset = st.index_durable_offset;
         } else {
           std::string msg =
               "phase 2 checkpoint state does not match this job: " +

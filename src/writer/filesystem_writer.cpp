@@ -1412,6 +1412,7 @@ filesystem_writer_checkpoint_state
 filesystem_writer_<LoggerPolicy>::snapshot_state() const {
   filesystem_writer_checkpoint_state state;
   state.section_number = section_number_;
+  state.block_number = block_number_;
   state.image_size = image_size_;
   state.header_size =
       static_cast<uint64_t>(static_cast<std::streamoff>(header_size_));
@@ -1426,6 +1427,7 @@ template <typename LoggerPolicy>
 void filesystem_writer_<LoggerPolicy>::restore_state(
     filesystem_writer_checkpoint_state const& state) {
   section_number_ = static_cast<uint32_t>(state.section_number);
+  block_number_ = static_cast<uint32_t>(state.block_number);
   image_size_ = static_cast<size_t>(state.image_size);
   header_size_ = static_cast<std::ostream::pos_type>(
       static_cast<std::streamoff>(state.header_size));

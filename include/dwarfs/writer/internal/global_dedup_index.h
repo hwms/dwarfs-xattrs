@@ -345,7 +345,7 @@ class global_dedup_index {
    * Any stale spill files are discarded first. Heavy: reads the whole log
    * sequentially, so it should be called once at startup.
    */
-  void load_persisted() {
+  void load_persisted(std::optional<uint64_t> image_offset = {}) {
     if (!persistent()) {
       return;
     }
@@ -356,12 +356,20 @@ class global_dedup_index {
     }
     spill_files_.clear();
 
-    // Without a meta file, no block has been committed as durable, so only
-    // the log header may be trusted. Reloading uncommitted entries would
-    // create references to image blocks that were never written.
-    durable_offset_ = std::filesystem::exists(meta_path_)
-                          ? read_meta()
-                          : sizeof(kLogMagic);
+    // The index metadata can be ahead of phase2.state after interruption.
+    // Trust only the prefix committed alongside the restored image.
+    if (image_offset) {
+      if (*image_offset < sizeof(kLogMagic) || *image_offset > log_size_ ||
+          (*image_offset - sizeof(kLogMagic)) % kEntrySize != 0) {
+        throw std::runtime_error("invalid checkpoint dedup index offset; "
+                                 "use --checkpoint-restart");
+      }
+      durable_offset_ = *image_offset;
+    } else {
+      durable_offset_ = std::filesystem::exists(meta_path_)
+                            ? read_meta()
+                            : sizeof(kLogMagic);
+    }
     if (durable_offset_ > log_size_) {
       durable_offset_ = log_size_;
     }

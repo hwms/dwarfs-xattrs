@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <numeric>
@@ -2200,7 +2201,15 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
   if (phase2_) {
     std::vector<block_manager::persisted_entry> entries;
     entries.reserve(phase2_->block_map.size());
+    // Older writers reset the physical block counter on resume. Reject a
+    // checkpoint already affected by this instead of silently aliasing data.
+    std::vector<bool> physical_blocks(phase2_->block_map.size());
     for (auto const& e : phase2_->block_map) {
+      if (e.physical >= physical_blocks.size() || physical_blocks[e.physical]) {
+        DWARFS_THROW(runtime_error, "invalid checkpoint block mapping; "
+                                    "use --checkpoint-restart");
+      }
+      physical_blocks[e.physical] = true;
       fragment_category cat(e.category);
       if (e.subcategory >= 0) {
         cat.set_subcategory(static_cast<uint32_t>(e.subcategory));
@@ -2212,6 +2221,8 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
 
     filesystem_writer_checkpoint_state wst;
     wst.section_number = phase2_->section_number;
+    // The section count may also include a superblock.
+    wst.block_number = entries.size();
     wst.image_size = phase2_->image_size;
     wst.header_size = phase2_->header_size;
     wst.section_index = phase2_->section_index;
@@ -2314,6 +2325,8 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
                                     blockmgr](uint64_t index_off) {
           auto [num_blocks, entries] = blockmgr->snapshot();
           auto wst = fsw.snapshot_state();
+          DWARFS_CHECK(wst.block_number == entries.size(),
+                       "incomplete checkpoint block mapping");
 
           phase2_state st;
           st.signature = {options_.checkpoint.inputs_hash,
@@ -2348,7 +2361,7 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
         };
       }
 
-      wg_blockify.add_job([this, catmgr, blockmgr, category, cat_size, meta, cc,
+      auto blockify = [this, catmgr, blockmgr, category, cat_size, meta, cc,
                            &prog, &fsw, &im, &wg_ordering, &similarity_latch,
                            &wg_fileprep, checkpoint_cfg = std::move(checkpoint_cfg),
                            &hash_worker_pool]() mutable {
@@ -2418,10 +2431,17 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
         fsw.finish_category(category);
 
         tv << category_prefix(catmgr, category) << "segmenting finished";
-      });
+      };
 
       if (serialize_categories) {
-        wg_blockify.wait();
+        // Propagate checkpoint errors and SIGINT to the caller. An uncaught
+        // exception in an ordinary worker job aborts the process.
+        std::packaged_task<void()> task(std::move(blockify));
+        auto done = task.get_future();
+        DWARFS_CHECK(wg_blockify.add_job(std::move(task)), "worker stopped");
+        done.get();
+      } else {
+        wg_blockify.add_job(std::move(blockify));
       }
     }
 

@@ -83,6 +83,7 @@ class segmenter_factory {
     std::filesystem::path global_dedup_persist_dir;
     // When true, load a previously persisted index instead of starting fresh.
     bool global_dedup_resume{false};
+    std::optional<uint64_t> global_dedup_resume_offset;
   };
 
   segmenter_factory(logger& lgr, writer_progress& prog);

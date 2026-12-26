@@ -64,6 +64,7 @@ using delayed_data_fn_type = dwarfs::internal::move_only_function<
 // interrupted build by appending to the already-written image prefix.
 struct filesystem_writer_checkpoint_state {
   uint64_t section_number{0};
+  uint64_t block_number{0};
   uint64_t image_size{0};
   uint64_t header_size{0};
   std::vector<uint64_t> section_index;

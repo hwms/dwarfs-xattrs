@@ -45,7 +45,7 @@ class segmenter_factory_ final : public segmenter_factory::impl {
       if (!cfg_.global_dedup_persist_dir.empty()) {
         if (cfg_.global_dedup_resume) {
           global_index_->enable_persistence(cfg_.global_dedup_persist_dir);
-          global_index_->load_persisted();
+          global_index_->load_persisted(cfg_.global_dedup_resume_offset);
         } else {
           global_index_->reset_persistence(cfg_.global_dedup_persist_dir);
         }
