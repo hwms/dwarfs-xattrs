@@ -24,6 +24,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -242,6 +243,7 @@ struct disk_file {
 
 inline constexpr char kPhase1Magic[8] = {'D', 'W', 'R', 'S', 'P', '1', 'J', ' '};
 inline constexpr uint32_t kPhase1Version = 4;
+inline constexpr uint32_t kPhase1WithXattrs = 5;
 
 inline void write_exact(std::FILE* f, void const* p, size_t n) {
   if (n != 0 && std::fwrite(p, 1, n, f) != n) {
@@ -353,9 +355,13 @@ inline checkpoint_manifest read_checkpoint_manifest(std::filesystem::path const&
 class phase1_journal_writer {
  public:
   phase1_journal_writer(std::filesystem::path const& path,
-                        checkpoint_job_signature sig)
+                        checkpoint_job_signature sig,
+                        std::optional<uint64_t> xattr_hash = {},
+                        uint64_t mapping_hash = 0)
       : path_{path}
-      , sig_{sig} {
+      , sig_{sig}
+      , xattr_hash_{xattr_hash}
+      , mapping_hash_{mapping_hash} {
     file_ = std::fopen(path_.string().c_str(), "wb");
     if (!file_) {
       throw std::runtime_error("cannot create checkpoint journal '" +
@@ -363,7 +369,7 @@ class phase1_journal_writer {
     }
     detail::journal_header hdr{};
     std::memcpy(hdr.magic, detail::kPhase1Magic, sizeof(hdr.magic));
-    hdr.version = detail::kPhase1Version;
+    hdr.version = xattr_hash_ ? detail::kPhase1WithXattrs : detail::kPhase1Version;
     hdr.inputs_hash = sig_.inputs_hash;
     hdr.config_hash = sig_.config_hash;
     detail::write_exact(file_, &hdr, sizeof(hdr));
@@ -429,6 +435,10 @@ class phase1_journal_writer {
     if (cmd_len > 0) {
       detail::write_exact(file_, command_line.data(), static_cast<size_t>(cmd_len));
     }
+    if (xattr_hash_) {
+      detail::write_exact(file_, &*xattr_hash_, sizeof(uint64_t));
+      detail::write_exact(file_, &mapping_hash_, sizeof(uint64_t));
+    }
     sync_file(file_);
     std::fclose(file_);
     file_ = nullptr;
@@ -438,6 +448,8 @@ class phase1_journal_writer {
  private:
   std::filesystem::path path_;
   checkpoint_job_signature sig_;
+  std::optional<uint64_t> xattr_hash_;
+  uint64_t mapping_hash_;
   std::FILE* file_{nullptr};
   uint64_t inode_count_{0};
   uint64_t file_count_{0};
@@ -445,6 +457,8 @@ class phase1_journal_writer {
 
 struct phase1_journal_data {
   checkpoint_job_signature signature;
+  std::optional<uint64_t> xattr_hash;
+  uint64_t mapping_hash{0};
   uint64_t unique_inode_count{0};
   uint64_t file_inode_count{0};
   build_progress_snapshot progress;
@@ -469,7 +483,7 @@ read_phase1_journal(std::filesystem::path const& path) {
   journal_header hdr{};
   read_exact(f, &hdr, sizeof(hdr));
   if (std::memcmp(hdr.magic, kPhase1Magic, sizeof(hdr.magic)) != 0 ||
-      (hdr.version < 2 || hdr.version > kPhase1Version)) {
+      (hdr.version < 2 || hdr.version > kPhase1WithXattrs)) {
     throw std::runtime_error("checkpoint journal '" + path.string() +
                              "' has an invalid or unsupported header");
   }
@@ -516,6 +530,10 @@ read_phase1_journal(std::filesystem::path const& path) {
           data.command_line.resize(static_cast<size_t>(cmd_len));
           read_exact(f, data.command_line.data(), static_cast<size_t>(cmd_len));
         }
+      }
+      if (hdr.version == kPhase1WithXattrs) {
+        read_exact(f, &data.xattr_hash.emplace(), sizeof(uint64_t));
+        read_exact(f, &data.mapping_hash, sizeof(uint64_t));
       }
       break;
     }

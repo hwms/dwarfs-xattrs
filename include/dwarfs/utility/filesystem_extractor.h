@@ -61,6 +61,7 @@ struct filesystem_extractor_options {
   bool skip_devices{false};
   bool skip_specials{false};
   bool disable_hardlinks{false};
+  bool skip_xattrs{false};
 };
 
 class filesystem_extractor {

@@ -122,6 +122,7 @@ class inode_view_impl
   uid_type getuid() const;
   gid_type getgid() const;
   uint32_t inode_num() const { return inode_num_; }
+  auto all_user_xattrs() const { return meta_->user_xattrs(); }
   bool is_directory() const { return type() == posix_file_type::directory; }
 
  private:

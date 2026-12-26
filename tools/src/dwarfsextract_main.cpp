@@ -125,7 +125,7 @@ int dwarfsextract_main(int argc, sys_char** argv, iolayer const& iol) {
   size_t num_workers, num_disk_writers;
   bool continue_on_error{false}, disable_integrity_check{false},
       stdout_progress{false}, skip_devices{false}, skip_specials{false},
-      no_hardlinks{false};
+      no_hardlinks{false}, no_xattrs{false};
 
   // clang-format off
   po::options_description opts("Command line options");
@@ -148,6 +148,9 @@ int dwarfsextract_main(int argc, sys_char** argv, iolayer const& iol) {
     ("no-hardlinks",
         po::value<bool>(&no_hardlinks)->zero_tokens(),
         "do not create hardlinks, extract each file separately")
+    ("no-xattrs",
+        po::value<bool>(&no_xattrs)->zero_tokens(),
+        "skip stored user.* extended attributes")
     ("image-offset,O",
         po::value<std::string>(&image_offset)->default_value("auto"),
         "filesystem image offset in bytes")
@@ -315,6 +318,7 @@ int dwarfsextract_main(int argc, sys_char** argv, iolayer const& iol) {
     fsx_opts.skip_devices = skip_devices;
     fsx_opts.skip_specials = skip_specials;
     fsx_opts.disable_hardlinks = no_hardlinks;
+    fsx_opts.skip_xattrs = no_xattrs;
 
     std::optional<progress_thread> prog;
 

@@ -61,6 +61,7 @@ struct scanner_options {
   bool remove_empty_dirs{false};
   bool with_devices{false};
   bool with_specials{false};
+  bool with_xattrs{false};
   inode_options inode;
   std::optional<std::function<void(bool, entry_interface const&)>>
       debug_filter_function;

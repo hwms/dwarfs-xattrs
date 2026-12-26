@@ -34,6 +34,9 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <boost/range/irange.hpp>
 
@@ -81,6 +84,10 @@ class inode_view {
   uid_type getuid() const;
   gid_type getgid() const;
   uint32_t inode_num() const;
+
+  // Name and value bytes point into the filesystem's mapped metadata.
+  using user_xattr = std::pair<std::string_view, std::string_view>;
+  std::vector<user_xattr> user_xattrs() const;
 
   internal::inode_view_impl const& raw() const { return *iv_; }
 

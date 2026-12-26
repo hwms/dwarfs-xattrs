@@ -36,6 +36,9 @@
 #include <unordered_set>
 
 #include <fcntl.h>
+#ifdef __linux__
+#include <sys/xattr.h>
+#endif
 
 // This is required to avoid Windows.h being pulled in by libarchive
 // and polluting our environment with all sorts of shit.
@@ -282,7 +285,7 @@ class filesystem_extractor_ final : public filesystem_extractor::impl {
         a_, ::archive_write_disk_set_options(
                 a_.get(), ARCHIVE_EXTRACT_NO_AUTODIR | ARCHIVE_EXTRACT_OWNER |
                               ARCHIVE_EXTRACT_PERM | ARCHIVE_EXTRACT_TIME |
-                              ARCHIVE_EXTRACT_UNLINK |
+                              ARCHIVE_EXTRACT_UNLINK | ARCHIVE_EXTRACT_XATTR |
                               ARCHIVE_EXTRACT_SECURE_SYMLINKS));
 
     for (size_t i = 0; i < num_data_writers; ++i) {
@@ -291,7 +294,7 @@ class filesystem_extractor_ final : public filesystem_extractor::impl {
           ar, ::archive_write_disk_set_options(
                   ar.get(), ARCHIVE_EXTRACT_NO_AUTODIR | ARCHIVE_EXTRACT_OWNER |
                                 ARCHIVE_EXTRACT_PERM | ARCHIVE_EXTRACT_TIME |
-                                ARCHIVE_EXTRACT_UNLINK));
+                                ARCHIVE_EXTRACT_UNLINK | ARCHIVE_EXTRACT_XATTR));
       a_reg_.push_back(std::move(ar));
     }
 
@@ -496,6 +499,10 @@ class filesystem_extractor_ final : public filesystem_extractor::impl {
     default:
       break;
     case ARCHIVE_WARN:
+      if ((entry && ::archive_entry_xattr_count(entry) > 0) ||
+          (operation == "archive_write_close" && wrote_xattrs_)) {
+        throw archive_error(message);
+      }
       LOG_WARN << message;
       break;
     case ARCHIVE_FATAL: {
@@ -538,6 +545,7 @@ class filesystem_extractor_ final : public filesystem_extractor::impl {
   synchronized<std::unordered_set<::archive*>> fatal_archives_;
   sparse_file_mode sparse_mode_{sparse_file_mode::auto_detect};
   std::atomic<uint64_t> bytes_written_{0};
+  bool wrote_xattrs_{false};
   std::mutex mutable bytes_total_mx_;
   std::optional<uint64_t> bytes_total_{};
 };
@@ -901,6 +909,14 @@ bool filesystem_extractor_<LoggerPolicy>::extract(
     ::archive_entry_set_size(ae, stat.size_unchecked());
     ::archive_entry_set_mode(ae, stat.mode_unchecked());
 
+    if (!opts.skip_xattrs && !(matcher && inode.is_directory())) {
+      for (auto const& [name, value] : inode.user_xattrs()) {
+        wrote_xattrs_ = true;
+        ::archive_entry_xattr_add_entry(ae, std::string(name).c_str(),
+                                        value.data(), value.size());
+      }
+    }
+
     if (inode.is_symlink()) {
       std::error_code ec;
       auto link = fs.readlink(inode, ec);
@@ -1021,6 +1037,18 @@ bool filesystem_extractor_<LoggerPolicy>::extract(
     return false;
   }
 
+#ifdef __linux__
+  // The disk writer works in the output directory and skips its root entry.
+  // Only a complete, successful restore may apply the root's directory tags.
+  if (!opts.skip_xattrs && !matcher && sparse_mode == sparse_file_mode::sparse_disk) {
+    for (auto const& [name, value] : fs.root().inode().user_xattrs()) {
+      if (::lsetxattr(".", std::string(name).c_str(), value.data(), value.size(), 0) < 0) {
+        throw std::system_error(errno, std::generic_category(),
+                                "restoring root xattr " + std::string(name));
+      }
+    }
+  }
+#endif
   LOG_VERBOSE << "extraction finished without errors";
 
   return true;

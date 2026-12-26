@@ -718,6 +718,11 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
 
   po::options_description filesystem_opts("File system options");
   filesystem_opts.add_options()
+#ifdef __linux__
+    ("xattrs",
+        po::value<bool>(&options.with_xattrs)->zero_tokens(),
+        "preserve user.* attributes on regular files and directories")
+#endif
     ("with-devices",
         po::value<bool>(&options.with_devices)->zero_tokens(),
         "include block and character devices")
@@ -1145,6 +1150,11 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
 
   bool const recompress_tmp =
       vm.count("recompress") || rebuild_metadata || change_block_size;
+  if (options.with_xattrs && vm.count("input-list") &&
+      input_list_format_str != "plain") {
+    iol.err << "error: --xattrs requires filesystem input or a plain input list\n";
+    return 1;
+  }
   if (recompress_tmp && !source_path_strs.empty()) {
     iol.err << "error: positional sources cannot be used when recompressing\n";
     return 1;

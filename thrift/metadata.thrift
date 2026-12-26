@@ -264,6 +264,13 @@ struct history_entry {
    5: optional fs_options  options
 }
 
+// Both strings are length-delimited byte sequences, including empty values.
+struct user_xattr {
+  1: UInt32 inode
+  2: string name
+  3: string value
+}
+
 /**
  * File System Metadata
  *
@@ -547,4 +554,8 @@ struct metadata {
    // be set to prevent older binaries from reading the image.
    // Lookup by `inode - device_inode_offset`.
   38: optional list<device_id>  devices
+
+  // Private, advisory extension. Sorted by (filesystem inode, name).
+  // Older readers can skip this field without changing file data or layout.
+  30000: optional list<user_xattr> user_xattrs
 }

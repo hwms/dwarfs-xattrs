@@ -9,10 +9,37 @@ A fork of [mhx/dwarfs](https://github.com/mhx/dwarfs) (upstream `main` as of
 (chunk-level) deduplication** before compression, resumable builds, and
 all-in-one build scripts with full static binary support.
 
-This repository intentionally builds **only `mkdwarfs`**. The other DwarFS
-tools (`dwarfs`, `dwarfsck`, `dwarfsextract`, `pxattr`, and the universal
-binaries) are not built here; images produced by this fork remain fully
-compatible with them.
+By default this fork builds only `mkdwarfs`. On this local branch, configure
+with `-DWITH_XATTR_READERS=ON` to also build `dwarfs` (Linux FUSE 3) and
+`dwarfsextract`. Build targets are `mkdwarfs dwarfs-bin dwarfsextract`.
+
+### Optional user attributes on Linux
+
+```sh
+build/mkdwarfs -i source -o backup.dwarfs --xattrs --dedup-global 4k
+mkdir view restored
+build/dwarfs backup.dwarfs view
+getfattr -d view/example
+fusermount3 -u view
+build/dwarfsextract -i backup.dwarfs -o restored
+```
+
+`--xattrs` captures the readable `user.*` attributes of regular files and
+directories. Use a stable source tree and an empty destination supporting
+these attributes. Omit the option for the original metadata set. See
+[mkdwarfs](doc/mkdwarfs.md), [dwarfs](doc/dwarfs.md) and
+[dwarfsextract](doc/dwarfsextract.md) for limitations.
+
+The private, optional Frozen metadata field 30000 contains sorted
+(inode, name, value) records. No extra files are created inside the image.
+The stock 0.15.10 tools tested on Linux can check, mount and extract the
+files while ignoring the new field. Use the paired readers for the attributes.
+Stock `mkdwarfs --rebuild-metadata` drops this field. Future allocations of
+private field numbers or other readers may differ. Test before migration.
+
+Run `python3 test/user_xattrs_integration.py build` and
+`python3 test/checkpoint_resume_integration.py build` with the stock tools
+installed under `/usr/bin`. Both tests use disposable fixtures.
 
 ---
 

@@ -40,6 +40,11 @@
 #include <utility>
 #include <vector>
 
+#ifdef __linux__
+#include <sys/xattr.h>
+#include <linux/limits.h>
+#endif
+
 #include <dwarfs/portability/jthread.h>
 #include <dwarfs/portability/unistd.h>
 
@@ -48,6 +53,7 @@
 #include <range/v3/view/enumerate.hpp>
 
 #include <dwarfs/binary_literals.h>
+#include <dwarfs/checksum.h>
 #include <dwarfs/compiler.h>
 #include <dwarfs/device_number.h>
 #include <dwarfs/error.h>
@@ -97,6 +103,95 @@ using namespace dwarfs::binary_literals;
 using namespace std::chrono_literals;
 
 namespace {
+
+using user_xattr_list = thrift::metadata::metadata::user_xattrs_member_type;
+
+// Use metadata inode numbers here, not the content IDs shared by duplicates.
+user_xattr_list collect_user_xattrs(dir_handle root, uint32_t inode_count,
+                                    bool include_root) {
+#ifdef __linux__
+  user_xattr_list result;
+  std::vector<bool> visited(inode_count);
+  std::vector<char> names(XATTR_LIST_MAX);
+  std::vector<char> value(XATTR_SIZE_MAX);
+  root.walk([&](entry_handle entry) {
+    if ((!entry.is_file() && !entry.is_dir()) ||
+        (!entry.has_parent() && !include_root)) {
+      return;
+    }
+    auto const ino = entry.inode_num().value();
+    if (visited.at(ino)) {
+      return;
+    }
+    visited[ino] = true;
+    auto const path = entry.fs_path();
+    auto const len = ::llistxattr(path.c_str(), names.data(), names.size());
+    if (len < 0) {
+      throw std::system_error(errno, std::generic_category(),
+                              "llistxattr: " + path.string());
+    }
+    for (auto p = names.data(); p < names.data() + len; ) {
+      std::string_view const name(p);
+      p += name.size() + 1;
+      if (!name.starts_with("user.")) {
+        continue;
+      }
+      auto const size =
+          ::lgetxattr(path.c_str(), name.data(), value.data(), value.size());
+      if (size < 0) {
+        throw std::system_error(errno, std::generic_category(),
+                                "lgetxattr " + std::string(name) + ": " +
+                                    path.string());
+      }
+      auto& attr = result.emplace_back();
+      attr.inode() = static_cast<uint32_t>(ino);
+      attr.name() = std::string(name);
+      attr.value() = std::string(value.data(), size);
+    }
+  });
+  std::ranges::sort(result, {}, [](auto const& attr) {
+    return std::pair{*attr.inode(), std::string_view(*attr.name())};
+  });
+  return result;
+#else
+  (void)root;
+  (void)inode_count;
+  (void)include_root;
+  DWARFS_THROW(runtime_error, "user xattr capture requires Linux");
+#endif
+}
+
+// A phase 1 journal binds files by numeric ID. Never reuse that binding if
+// a parallel walk assigned a path a different ID or its size has changed.
+uint64_t file_mapping_fingerprint(dir_handle root) {
+  checksum hash(checksum::xxh3_64);
+  root.walk([&](entry_handle entry) {
+    if (entry.is_file()) {
+      auto const logical = entry.logical_fs_path().string();
+      auto const source = entry.fs_path().string();
+      uint64_t const fields[] = {entry.id().index(),
+                                 static_cast<uint64_t>(entry.size()),
+                                 logical.size(), source.size()};
+      hash.update(fields, sizeof(fields)).update(logical).update(source);
+    }
+  });
+  uint64_t result{};
+  DWARFS_CHECK(hash.finalize(&result), "cannot finalize file mapping fingerprint");
+  return result;
+}
+
+uint64_t xattr_fingerprint(user_xattr_list const& attrs) {
+  checksum hash(checksum::xxh3_64);
+  for (auto const& attr : attrs) {
+    uint32_t const fields[] = {*attr.inode(),
+                               static_cast<uint32_t>(attr.name()->size()),
+                               static_cast<uint32_t>(attr.value()->size())};
+    hash.update(fields, sizeof(fields)).update(*attr.name()).update(*attr.value());
+  }
+  uint64_t result{};
+  DWARFS_CHECK(hash.finalize(&result), "cannot finalize xattr fingerprint");
+  return result;
+}
 
 // Similar to rsync's --copy-unsafe-links lexical classification.
 // The boundary is the current imported physical directory.
@@ -2041,6 +2136,17 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
   uint32_t first_device_inode = first_file_inode;
   uint32_t num_unique_files = 0;
 
+  uint64_t mapping_hash = 0;
+  if (options_.with_xattrs && !options_.checkpoint.dir.empty()) {
+    mapping_hash = file_mapping_fingerprint(root);
+    if ((phase2_ && !journal_) ||
+        (journal_ && (!journal_->xattr_hash ||
+                      journal_->mapping_hash != mapping_hash))) {
+      DWARFS_THROW(runtime_error, "checkpoint file mapping changed or phase 1 "
+                                  "is missing; use --checkpoint-restart");
+    }
+  }
+
   if (resume_) {
     DWARFS_CHECK(journal_.has_value(), "resume requested without journal");
 
@@ -2119,6 +2225,23 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
     }
   }
 
+  user_xattr_list xattrs;
+  std::optional<uint64_t> xattr_hash;
+  if (options_.with_xattrs) {
+    set_status("collecting user xattrs");
+    xattrs = collect_user_xattrs(root, first_device_inode,
+                                single_source && first.mode == scan_source_mode::contents);
+    LOG_INFO << "captured " << xattrs.size() << " user xattrs";
+    if (!options_.checkpoint.dir.empty()) {
+      xattr_hash = xattr_fingerprint(xattrs);
+      if (journal_ && journal_->xattr_hash != xattr_hash) {
+        DWARFS_THROW(runtime_error,
+                     "user xattrs do not match checkpoint; "
+                     "use --checkpoint-restart");
+      }
+    }
+  }
+
   if (!resume_ && !options_.checkpoint.dir.empty()) {
     LOG_INFO << "writing phase 1 checkpoint journal...";
     set_status("writing phase 1 checkpoint journal");
@@ -2130,7 +2253,7 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
     data.signature = sig;
 
     phase1_journal_writer writer(options_.checkpoint.dir / "phase1.journal",
-                                 sig);
+                                 sig, xattr_hash, mapping_hash);
     for (auto const& ino : data.inodes) {
       writer.add_inode(ino);
     }
@@ -2567,6 +2690,9 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
 
   set_status("building metadata");
   auto metadata = std::make_optional(mdb.build());
+  if (!xattrs.empty()) {
+    metadata->user_xattrs() = std::move(xattrs);
+  }
 
   set_status("freezing metadata");
   auto [schema, data] = metadata_freezer(LOG_GET_LOGGER).freeze(*metadata);

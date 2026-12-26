@@ -49,6 +49,13 @@ to disk:
   case the default is to extract the files to the current directory, or
   to write the archive data to stdout.
 
+- `--no-xattrs`:
+  Skip the optional `user.*` attributes stored by this local branch. By
+  default a full extraction to disk also sets the root attributes on the
+  destination directory. Use a dedicated empty directory. With a pattern,
+  only matching files get attributes, since directories may be incomplete.
+  Preservation when writing another archive depends on the output format.
+
 - `--pattern=`*glob-pattern*:
   If specified, only extract entries matching the pattern. Can be specified
   multiple times, in which case all files matching one or more patterns will

@@ -711,6 +711,19 @@ Most other options are concerned with compression tuning:
   enabled automatically when re-writing an existing file system image that
   already uses a newer supported version of the file system format.
 
+- `--xattrs` (Linux, local extension):
+  Save readable `user.*` attributes on regular files and directories, including
+  the source root when packing one directory's contents. Accepted inputs are
+  filesystem sources and plain path lists. Values are opaque bytes, including
+  empty values. Symlinks and special files are skipped. This excludes ACLs,
+  capabilities and other namespaces. A failed attribute read aborts the build.
+
+  The writer performs a separate pass and holds the table in memory. Keep the
+  source stable. Directory attributes are copied verbatim even if a filter or
+  input list omits children. Recompute any derived tags for such subsets.
+  Builds with this option use a distinct phase 1 journal and check the file
+  mapping and attribute fingerprint on resume. This is not a content check.
+
 - `--with-devices`:
   Include character and block devices in the output file system. These are
   not included by default, and due to security measures in FUSE, they will
