@@ -633,6 +633,8 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
             "estimate compression algorithm per-thread memory usage");
 
   opts.group("File system options");
+  opts.flag("store-blake3", options.store_blake3,
+            "store file hashes for the read-only user.dwarfs.blake3 xattr");
 #ifdef __linux__
   opts.flag("xattrs", options.with_xattrs,
             "preserve user.* attributes on regular files and directories");
@@ -889,6 +891,13 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
 
   bool const recompress =
       opts.contains("recompress") || rebuild_metadata || change_block_size;
+  if (options.store_blake3 &&
+      (recompress || options.hollow_filesystem ||
+       (opts.contains("input-list") && input_list_format_str != "plain"))) {
+    iol.err << "error: --store-blake3 requires a fresh, non-hollow build "
+               "from filesystem paths\n";
+    return 1;
+  }
 
   if (recompress && options.hollow_filesystem) {
     iol.err << "error: --hollow cannot be used when recompressing\n";

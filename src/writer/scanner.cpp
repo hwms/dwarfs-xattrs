@@ -53,6 +53,7 @@
 #include <range/v3/view/enumerate.hpp>
 
 #include <dwarfs/binary_literals.h>
+#include <dwarfs/checksum.h>
 #include <dwarfs/compiler.h>
 #include <dwarfs/device_number.h>
 #include <dwarfs/error_fmt.h>
@@ -102,6 +103,47 @@ using namespace std::chrono_literals;
 namespace {
 
 using user_xattr_list = thrift::metadata::metadata::user_xattrs_member_type;
+
+// Use the same order as the chunk table. Deduplication hashes only potential
+// duplicates, so a unique size or prefix can leave a file without a digest.
+std::string collect_blake3(inode_manager const& im, os_access const& os,
+                           progress& prog, size_t& reused) {
+  std::string result;
+  result.reserve(im.count() * 32);
+  checksum hash(checksum::blake3_256);
+  im.for_each_inode_in_order([&](const_inode_handle ino) {
+    auto const file = ino.any();
+    if (file.is_invalid()) {
+      DWARFS_THROWF(runtime_error, "cannot hash invalid file: {}",
+                    file.path_as_string());
+    }
+    if (auto digest = file.digest(); !digest.empty()) {
+      DWARFS_CHECK(digest.size() == 32, "unexpected file digest size");
+      result.append(reinterpret_cast<char const*>(digest.data()), digest.size());
+      ++reused;
+      return;
+    }
+    hash.reset();
+    if (auto size = file.size(); size > 0) {
+      auto view = os.open_file_opts(
+          file.fs_path(), {.extents = file_extent_mode::treat_as_data});
+      if (view.size() != size) {
+        DWARFS_THROWF(runtime_error, "file size changed: {}",
+                      file.path_as_string());
+      }
+      progress::scan_updater update(prog.hash, size);
+      auto const chunk_size =
+          prog.hash.chunk_size.load(std::memory_order_relaxed);
+      for (auto const& extent : view.extents()) {
+        for (auto const& segment : extent.segments(chunk_size)) {
+          hash.update(segment.span());
+        }
+      }
+    }
+    result.append(hash.digest());
+  });
+  return result;
+}
 
 // Use metadata inode numbers here, not the content IDs shared by duplicates.
 user_xattr_list collect_user_xattrs(dir_handle root, uint32_t inode_count,
@@ -1829,6 +1871,17 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
     check_scan_errors();
   }
 
+  std::string blake3;
+  if (options_.store_blake3) {
+    if (options_.hollow_filesystem) {
+      DWARFS_THROW(runtime_error, "cannot store file hashes for a hollow image");
+    }
+    set_status("collecting BLAKE3 file hashes");
+    size_t reused = 0;
+    blake3 = collect_blake3(im, os_, prog, reused);
+    LOG_INFO << "stored " << im.count() << " BLAKE3 hashes (" << reused
+             << " reused)";
+  }
   tree->drop_file_digests();
 
   // this step uses quite a bit of memory, so we do it only after having freed
@@ -1879,6 +1932,12 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
         root, first_device_inode,
         single_source && first.mode == scan_source_mode::contents);
     LOG_INFO << "captured " << xattrs.size() << " user xattrs";
+    if (options_.store_blake3 && std::ranges::any_of(xattrs, [](auto const& a) {
+          return *a.name() == "user.dwarfs.blake3";
+        })) {
+      DWARFS_THROW(runtime_error, "source xattr user.dwarfs.blake3 conflicts "
+                                  "with --store-blake3");
+    }
   }
 
   auto ge_data = std::make_optional<global_entry_data>(options_.metadata);
@@ -2223,6 +2282,12 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
 
   set_status("building metadata");
   auto metadata = std::make_optional(mdb.build());
+  if (!blake3.empty()) {
+    if (prog.errors.load() != 0) {
+      DWARFS_THROW(runtime_error, "cannot store hashes after input errors");
+    }
+    metadata->file_blake3() = std::move(blake3);
+  }
   if (!xattrs.empty()) {
     metadata->user_xattrs() = std::move(xattrs);
   }

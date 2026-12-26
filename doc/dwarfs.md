@@ -243,6 +243,11 @@ a DwarFS image:
 
 ## STORED USER ATTRIBUTES
 
+With an image built using `mkdwarfs --store-blake3`, regular files expose
+`user.dwarfs.blake3` as 64 lowercase hex characters without a newline.
+Reading it looks up the stored digest and does not read or verify file
+contents. This virtual attribute is absent on directories and symlinks.
+
 This Linux reader exposes the optional `user.*` records created by
 `mkdwarfs --xattrs` through FUSE. Stored names take precedence over virtual
 driver attributes of the same name. A stock 0.15.10 mount ignores the saved

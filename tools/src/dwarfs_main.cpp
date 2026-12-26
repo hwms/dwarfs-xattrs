@@ -384,6 +384,7 @@ constexpr container::sorted_array_map block_allocator_map{
 constexpr std::string_view pid_xattr{"user.dwarfs.driver.pid"};
 constexpr std::string_view perfmon_xattr{"user.dwarfs.driver.perfmon"};
 constexpr std::string_view inodeinfo_xattr{"user.dwarfs.inodeinfo"};
+constexpr std::string_view blake3_xattr{"user.dwarfs.blake3"};
 
 #if !DWARFS_FUSE_LOWLEVEL
 std::optional<reader::inode_view>
@@ -1144,6 +1145,12 @@ int op_getxattr_common(LogProxy& log_, dwarfs_userdata& userdata,
       return ENOENT;
     }
 
+    if (name == blake3_xattr) {
+      if (auto digest = userdata.fs.file_blake3(*iv); !digest.empty()) {
+        value = hexlify(digest);
+        return 0;
+      }
+    }
     for (auto const& [key, bytes] : iv->user_xattrs()) {
       if (key == name) {
         value.assign(bytes);
@@ -1301,7 +1308,8 @@ int op_removexattr(char const* path, char const* name) {
 #endif
 
 template <typename LogProxy, typename Find>
-int op_listxattr_common(LogProxy& log_, std::string& xattr_names,
+int op_listxattr_common(LogProxy& log_, dwarfs_userdata& userdata,
+                        std::string& xattr_names,
                         Find const& find) {
   return checked_call(log_, [&] {
     auto iv = find();
@@ -1325,6 +1333,9 @@ int op_listxattr_common(LogProxy& log_, std::string& xattr_names,
       add_virtual(pid_xattr);
       add_virtual(perfmon_xattr);
     }
+    if (!userdata.fs.file_blake3(*iv).empty()) {
+      add_virtual(blake3_xattr);
+    }
     add_virtual(inodeinfo_xattr);
 
     return 0;
@@ -1345,7 +1356,7 @@ void op_listxattr(fuse_req_t req, fuse_ino_t ino, size_t size) {
 
   checked_reply_err(log_, req, [&] {
     std::string xattrs;
-    auto err = op_listxattr_common(log_, xattrs,
+    auto err = op_listxattr_common(log_, userdata, xattrs,
                                    [&] { return userdata.fs.find(ino); });
 
     if (err != 0) {
@@ -1378,7 +1389,7 @@ int op_listxattr(char const* path, char* list, size_t size) {
             << get_caller_context();
 
   std::string xattrs;
-  auto err = op_listxattr_common(log_, xattrs, [&] {
+  auto err = op_listxattr_common(log_, userdata, xattrs, [&] {
     return find_inode(PERFMON_SECTION_ARG_ userdata.fs, path);
   });
 

@@ -12,7 +12,36 @@ SPDX-License-Identifier: MIT
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/8663/badge)](https://www.bestpractices.dev/projects/8663)
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=mhx_dwarfs&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=mhx_dwarfs)
 
-# DwarFS with Linux user xattrs
+# DwarFS with read-only BLAKE3 hashes
+
+This branch adds an optional `user.dwarfs.blake3` FUSE attribute. The
+value is the same 64 lowercase hex characters as `b3sum --no-names`.
+Use this branch for both the packer and the mount.
+
+```sh
+build/mkdwarfs --store-blake3 -i source -o files.dwarfs
+mkdir view
+build/dwarfs files.dwarfs view
+getfattr --only-values -n user.dwarfs.blake3 view/example
+fusermount3 -u view
+```
+
+The packer reuses full BLAKE3 hashes from file deduplication and reads any
+remaining files to compute their hashes. Optional field 30001 stores 32 bytes
+per distinct content slot before compression. The mount only reads metadata.
+Treat this as a stored value. To verify the current contents independently,
+compute a fresh hash over the file.
+
+The option works independently of `--xattrs`. It never generates a source
+attribute or a tag on extracted files. Existing images without the table
+do not gain virtual hashes. With both options, a source attribute using the
+reserved name causes the build to fail. As with other scanner failures,
+discard any partial output after a nonzero exit.
+
+Run `python3 test/blake3_xattr_integration.py build` with `b3sum` and the
+dependencies listed in the [xattr section](#preserving-extended-attributes-in-dwarfs-images).
+
+## Linux user xattrs
 
 This fork adds opt-in storage of Linux `user.*` extended attributes. Use
 `mkdwarfs --xattrs` and the matching FUSE driver or disk extractor. The

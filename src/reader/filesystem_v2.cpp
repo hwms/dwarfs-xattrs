@@ -323,6 +323,9 @@ class filesystem_ final {
   bool has_symlinks() const { return meta_.has_symlinks(); }
   bool has_sparse_files() const { return meta_.has_sparse_files(); }
   std::optional<bool> is_hollow() const { return meta_.is_hollow(); }
+  std::string_view file_blake3(inode_view iv) const {
+    return meta_.file_blake3(std::move(iv));
+  }
   history get_history() const;
   nlohmann::json get_inode_info(inode_view entry, size_t max_chunks) const {
     return meta_.get_inode_info(std::move(entry), max_chunks);
@@ -1360,6 +1363,9 @@ class filesystem_common_ : public Base {
   bool has_symlinks() const override { return fs_.has_symlinks(); }
   bool has_sparse_files() const override { return fs_.has_sparse_files(); }
   std::optional<bool> is_hollow() const override { return fs_.is_hollow(); }
+  std::string_view file_blake3(inode_view iv) const override {
+    return fs_.file_blake3(std::move(iv));
+  }
   nlohmann::json
   get_inode_info(inode_view entry, size_t max_chunks) const override {
     return fs_.get_inode_info(entry, max_chunks);

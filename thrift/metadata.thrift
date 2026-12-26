@@ -600,4 +600,8 @@ struct metadata {
    // Optional extension. Entries are sorted by filesystem inode and name.
    // Readers that do not know this field can still decode the file data.
   30000: optional list<user_xattr> user_xattrs
+
+   // Raw BLAKE3-256 digests, in the same content order as chunk_table.
+   // Hardlinks and deduplicated files share a single 32-byte slot.
+  30001: optional string file_blake3
 }

@@ -172,6 +172,10 @@ class metadata_v2 {
 
   std::optional<bool> is_hollow() const { return impl_->is_hollow(); }
 
+  std::string_view file_blake3(inode_view iv) const {
+    return impl_->file_blake3(std::move(iv));
+  }
+
   nlohmann::json get_inode_info(inode_view iv, size_t max_chunks) const {
     return impl_->get_inode_info(std::move(iv), max_chunks);
   }
@@ -243,6 +247,7 @@ class metadata_v2 {
 
     virtual bool has_sparse_files() const = 0;
     virtual std::optional<bool> is_hollow() const = 0;
+    virtual std::string_view file_blake3(inode_view) const { return {}; }
 
     virtual nlohmann::json
     get_inode_info(inode_view iv, size_t max_chunks) const = 0;

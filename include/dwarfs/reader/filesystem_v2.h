@@ -328,6 +328,12 @@ class filesystem_v2_lite {
 
   std::optional<bool> is_hollow() const { return lite_->is_hollow(); }
 
+  // Raw bytes in the mapped metadata. Empty for other inode types and for
+  // images built without --store-blake3. No file data is read.
+  std::string_view file_blake3(inode_view iv) const {
+    return lite_->file_blake3(std::move(iv));
+  }
+
   nlohmann::json get_inode_info(inode_view entry) const {
     return get_inode_info(std::move(entry), std::numeric_limits<size_t>::max());
   }
@@ -391,6 +397,7 @@ class filesystem_v2_lite {
     virtual bool has_symlinks() const = 0;
     virtual bool has_sparse_files() const = 0;
     virtual std::optional<bool> is_hollow() const = 0;
+    virtual std::string_view file_blake3(inode_view) const { return {}; }
     virtual nlohmann::json
     get_inode_info(inode_view entry, size_t max_chunks) const = 0;
     virtual void cache_blocks_by_category(std::string_view category) const = 0;

@@ -572,6 +572,14 @@ Most other options are concerned with compression tuning:
   enabled automatically when re-writing an existing file system image that
   already uses a newer supported version of the file system format.
 
+- `--store-blake3`:
+  Store a 32-byte BLAKE3 digest for each file content slot. The matching
+  FUSE driver exposes it as `user.dwarfs.blake3`. Reuse hashes computed for
+  deduplication and read the logical bytes of files that have no cached hash.
+  Keep the source stable while building. This option is for fresh builds
+  from filesystem paths and cannot be used with hollow images. When
+  combined with `--xattrs`, the virtual attribute name is reserved.
+
 - `--xattrs` (Linux, optional extension):
   Save readable `user.*` attributes on regular files and directories, including
   the source root when packing one directory's contents. Accepted inputs are

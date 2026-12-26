@@ -136,6 +136,12 @@ MappedFrozen<T> map_frozen(logger& lgr, std::span<uint8_t const> schema,
 
 MappedFrozen<thrift::metadata::metadata>
 check_frozen(MappedFrozen<thrift::metadata::metadata> meta) {
+  if (auto table = meta.file_blake3()) {
+    if (table->size() % 32 != 0 ||
+        table->size() / 32 + 1 != meta.chunk_table().size()) {
+      DWARFS_THROW(runtime_error, "invalid file BLAKE3 table size");
+    }
+  }
   // Validate even on the fast mount path. Attribute names will be passed
   // to the host filesystem by the extractor, and lookups use binary search.
   if (auto attrs = meta.user_xattrs()) {
@@ -515,6 +521,19 @@ class metadata_v2_data {
   info_as_json(fsinfo_options const& opts, filesystem_info const* fsinfo) const;
 
   nlohmann::json get_inode_info(inode_view const& iv, size_t max_chunks) const;
+
+  std::string_view file_blake3(inode_view const& iv) const {
+    auto const table = meta_.file_blake3();
+    if (!table || !iv.is_regular_file()) {
+      return {};
+    }
+    auto const id = file_inode_to_chunk_index(iv.inode_num());
+    std::string_view const bytes = *table;
+    if (id < 0 || static_cast<size_t>(id) >= bytes.size() / 32) {
+      DWARFS_THROW(runtime_error, "invalid BLAKE3 content index");
+    }
+    return bytes.substr(static_cast<size_t>(id) * 32, 32);
+  }
 
   void serialize_as_json(std::ostream& os, bool terse) const;
 
@@ -2893,6 +2912,9 @@ class metadata_ final : public metadata_v2::impl {
 
   bool has_sparse_files() const override { return data_.has_sparse_files(); }
   std::optional<bool> is_hollow() const override { return data_.is_hollow(); }
+  std::string_view file_blake3(inode_view iv) const override {
+    return data_.file_blake3(iv);
+  }
 
   nlohmann::json
   get_inode_info(inode_view iv, size_t max_chunks) const override {
