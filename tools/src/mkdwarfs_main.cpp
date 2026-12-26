@@ -633,6 +633,10 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
             "estimate compression algorithm per-thread memory usage");
 
   opts.group("File system options");
+#ifdef __linux__
+  opts.flag("xattrs", options.with_xattrs,
+            "preserve user.* attributes on regular files and directories");
+#endif
   opts.flag("with-devices", options.with_devices,
             "include block and character devices");
   opts.flag("with-specials", options.with_specials,
@@ -1063,6 +1067,10 @@ int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol) {
   }
 
   if (opts.contains("input-list")) {
+    if (options.with_xattrs && input_list_format_str != "plain") {
+      iol.err << "error: --xattrs requires filesystem input or a plain input list\n";
+      return 1;
+    }
     if (opts.contains("filter")) {
       iol.err << "error: cannot combine --input-list and --filter\n";
       return 1;

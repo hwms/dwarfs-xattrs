@@ -69,6 +69,7 @@ struct filesystem_extractor_options {
   bool same_owner{true};
   bool same_permissions{true};
 #endif
+  bool skip_xattrs{false};
 };
 
 class filesystem_extractor {

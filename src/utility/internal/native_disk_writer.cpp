@@ -50,6 +50,9 @@
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sys/xattr.h>
+#endif
 #include <unistd.h>
 
 #if defined(__linux__) && __has_include(<linux/openat2.h>)
@@ -546,7 +549,28 @@ class disk_write_ops {
     return {};
   }
 
+#ifdef __linux__
+  static void set_xattrs(int fd, fs::path const& path,
+                         std::span<reader::inode_view::user_xattr const> attrs) {
+    for (auto const& [name, value] : attrs) {
+      if (::fsetxattr(fd, std::string(name).c_str(), value.data(), value.size(),
+                      0) != 0) {
+        fail("fsetxattr", path);
+      }
+    }
+  }
+
+  void set_root_xattrs(std::span<reader::inode_view::user_xattr const> attrs) {
+    set_xattrs(root_.get(), ".", attrs);
+  }
+#endif
+
   void set_file_metadata(native_handle const& file, disk_entry const& entry) {
+#ifdef __linux__
+    // Apply attributes while we still own the descriptor and before restoring
+    // a read-only mode or changing ownership.
+    set_xattrs(file.get(), entry.path, entry.user_xattrs);
+#endif
     auto const& stat = entry.stat;
     auto mode = stat.mode() & permission_mask_;
 
@@ -1881,6 +1905,13 @@ class native_disk_writer final : public filesystem_writer {
     progress_ = {};
   }
 
+#ifdef __linux__
+  void set_root_xattrs(std::span<reader::inode_view::user_xattr const> attrs)
+      override {
+    ops_->set_root_xattrs(attrs);
+  }
+#endif
+
   void close() override {
     abort();
     ops_.reset();
@@ -1918,13 +1949,17 @@ class native_disk_writer final : public filesystem_writer {
             .stat = std::move(input.stat),
             .symlink_target = std::move(input.symlink_target),
             .symlink_target_style = input.symlink_target_style,
-            .symlink_type = input.symlink_type};
+            .symlink_type = input.symlink_type,
+            .user_xattrs = std::move(input.user_xattrs)};
   }
 
   void finish_next_directory() {
     // Decrement before doing any work, including materializing the entry,
     // so abort() can continue with the remaining directories on failure.
     if (auto input = directory_source_(--directories_written_)) {
+      if (hard_error_ || soft_error_.load() != 0) {
+        input->user_xattrs.clear();
+      }
       ops_->finish_directory(make_disk_entry(std::move(*input), false));
     }
   }

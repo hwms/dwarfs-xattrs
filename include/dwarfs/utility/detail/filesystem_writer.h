@@ -34,6 +34,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <dwarfs/detail/file_extent_info.h>
 #include <dwarfs/file_stat.h>
@@ -58,6 +59,8 @@ struct basic_filesystem_entry {
   std::optional<std::string> symlink_target{};
   reader::path_style symlink_target_style{reader::path_style::posix};
   symlink_target_type symlink_type{symlink_target_type::unknown};
+  // Views into mapped image metadata, valid through finish() or abort().
+  std::vector<reader::inode_view::user_xattr> user_xattrs{};
 };
 
 // Writer input paths are UTF-8, with POSIX path separators.
@@ -127,6 +130,9 @@ class filesystem_writer {
   virtual void submit_directories(size_t count, directory_source source) = 0;
   virtual void submit(filesystem_entry entry, hardlink_source aliases) = 0;
   virtual bool finish() = 0;
+  // A full, successful extraction may restore attributes on the destination
+  // directory itself. The root is not submitted as a regular directory.
+  virtual void set_root_xattrs(std::span<reader::inode_view::user_xattr const>) {}
   virtual void abort() noexcept = 0;
   virtual void close() = 0;
 };

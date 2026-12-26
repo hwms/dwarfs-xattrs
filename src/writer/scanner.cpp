@@ -40,6 +40,11 @@
 #include <utility>
 #include <vector>
 
+#ifdef __linux__
+#include <linux/limits.h>
+#include <sys/xattr.h>
+#endif
+
 #include <dwarfs/portability/jthread.h>
 #include <dwarfs/portability/unistd.h>
 
@@ -95,6 +100,63 @@ using namespace dwarfs::binary_literals;
 using namespace std::chrono_literals;
 
 namespace {
+
+using user_xattr_list = thrift::metadata::metadata::user_xattrs_member_type;
+
+// Use metadata inode numbers here, not the content IDs shared by duplicates.
+user_xattr_list collect_user_xattrs(dir_handle root, uint32_t inode_count,
+                                    bool include_root) {
+#ifdef __linux__
+  user_xattr_list result;
+  std::vector<bool> visited(inode_count);
+  std::vector<char> names(XATTR_LIST_MAX);
+  std::vector<char> value(XATTR_SIZE_MAX);
+  root.walk([&](entry_handle entry) {
+    if ((!entry.is_file() && !entry.is_dir()) ||
+        (!entry.has_parent() && !include_root)) {
+      return;
+    }
+    auto const ino = entry.inode_num().value();
+    if (visited.at(ino)) {
+      return;
+    }
+    visited[ino] = true;
+    auto const path = entry.fs_path();
+    auto const len = ::llistxattr(path.c_str(), names.data(), names.size());
+    if (len < 0) {
+      throw std::system_error(errno, std::generic_category(),
+                              "llistxattr: " + path.string());
+    }
+    for (auto p = names.data(); p < names.data() + len; ) {
+      std::string_view const name(p);
+      p += name.size() + 1;
+      if (!name.starts_with("user.")) {
+        continue;
+      }
+      auto const size =
+          ::lgetxattr(path.c_str(), name.data(), value.data(), value.size());
+      if (size < 0) {
+        throw std::system_error(errno, std::generic_category(),
+                                "lgetxattr " + std::string(name) + ": " +
+                                    path.string());
+      }
+      auto& attr = result.emplace_back();
+      attr.inode() = static_cast<uint32_t>(ino);
+      attr.name() = std::string(name);
+      attr.value() = std::string(value.data(), size);
+    }
+  });
+  std::ranges::sort(result, {}, [](auto const& attr) {
+    return std::pair{*attr.inode(), std::string_view(*attr.name())};
+  });
+  return result;
+#else
+  (void)root;
+  (void)inode_count;
+  (void)include_root;
+  DWARFS_THROW(runtime_error, "user xattr capture requires Linux");
+#endif
+}
 
 // Similar to rsync's --copy-unsafe-links lexical classification.
 // The boundary is the current imported physical directory.
@@ -1810,6 +1872,15 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
     }
   }
 
+  user_xattr_list xattrs;
+  if (options_.with_xattrs) {
+    set_status("collecting user xattrs");
+    xattrs = collect_user_xattrs(
+        root, first_device_inode,
+        single_source && first.mode == scan_source_mode::contents);
+    LOG_INFO << "captured " << xattrs.size() << " user xattrs";
+  }
+
   auto ge_data = std::make_optional<global_entry_data>(options_.metadata);
   metadata_builder mdb(LOG_GET_LOGGER, options_.metadata,
                        options_.hollow_filesystem);
@@ -2152,6 +2223,9 @@ void scanner_<LoggerPolicy>::scan(filesystem_writer& fs_writer,
 
   set_status("building metadata");
   auto metadata = std::make_optional(mdb.build());
+  if (!xattrs.empty()) {
+    metadata->user_xattrs() = std::move(xattrs);
+  }
 
   set_status("freezing metadata");
   auto [schema, data] = metadata_freezer(LOG_GET_LOGGER).freeze(*metadata);

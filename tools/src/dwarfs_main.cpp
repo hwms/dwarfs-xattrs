@@ -26,6 +26,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <algorithm>
 #include <csignal>
 #include <expected>
 #include <filesystem>
@@ -1143,6 +1144,13 @@ int op_getxattr_common(LogProxy& log_, dwarfs_userdata& userdata,
       return ENOENT;
     }
 
+    for (auto const& [key, bytes] : iv->user_xattrs()) {
+      if (key == name) {
+        value.assign(bytes);
+        return 0; // A stored zero-length value is still a present attribute.
+      }
+    }
+
     std::ostringstream oss;
 
     if (iv->inode_num() == 0) {
@@ -1302,16 +1310,22 @@ int op_listxattr_common(LogProxy& log_, std::string& xattr_names,
       return ENOENT;
     }
 
-    std::ostringstream oss;
-
-    if (iv->inode_num() == 0) {
-      oss << pid_xattr << '\0';
-      oss << perfmon_xattr << '\0';
+    auto const stored = iv->user_xattrs();
+    for (auto const& attr : stored) {
+      xattr_names.append(attr.first).push_back('\0');
     }
-
-    oss << inodeinfo_xattr << '\0';
-
-    xattr_names = oss.str();
+    auto add_virtual = [&](std::string_view key) {
+      if (xattr_names.size() + key.size() + 1 <= 65536 &&
+          std::none_of(stored.begin(), stored.end(),
+                       [&](auto const& attr) { return attr.first == key; })) {
+        xattr_names.append(key).push_back('\0');
+      }
+    };
+    if (iv->inode_num() == 0) {
+      add_virtual(pid_xattr);
+      add_virtual(perfmon_xattr);
+    }
+    add_virtual(inodeinfo_xattr);
 
     return 0;
   });

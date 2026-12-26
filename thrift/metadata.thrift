@@ -289,6 +289,13 @@ struct system_identification {
    4: UInt8  pointer_width   // in bits
 }
 
+// Length-delimited name and value bytes. Empty values are valid.
+struct user_xattr {
+  1: UInt32 inode
+  2: string name
+  3: string value
+}
+
 /**
  * File System Metadata
  *
@@ -589,4 +596,8 @@ struct metadata {
    // Whether the image was created in hollow mode. Preserved across
    // metadata rebuilds. Absence indicates a legacy image.
   42: optional bool             hollow
+
+   // Optional extension. Entries are sorted by filesystem inode and name.
+   // Readers that do not know this field can still decode the file data.
+  30000: optional list<user_xattr> user_xattrs
 }

@@ -241,6 +241,14 @@ a DwarFS image:
   along with `dwarfs`. If you're running `dwarfs` as `root`, you
   need `allow_other`.
 
+## STORED USER ATTRIBUTES
+
+This Linux reader exposes the optional `user.*` records created by
+`mkdwarfs --xattrs` through FUSE. Stored names take precedence over virtual
+driver attributes of the same name. A stock 0.15.10 mount ignores the saved
+records. A virtual attribute such as `user.dwarfs.inodeinfo` alone does not
+indicate that source attributes were stored.
+
 ## ENVIRONMENT VARIABLES
 
 See [dwarfs-env(7)](dwarfs-env.md) for environment variables that

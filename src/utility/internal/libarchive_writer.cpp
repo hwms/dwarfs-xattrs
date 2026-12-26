@@ -478,6 +478,10 @@ void libarchive_writer::submit_entry(filesystem_entry const& entry) {
   ::archive_entry_set_rdevminor(ae.get(), rdev.minor_id());
   ::archive_entry_set_size(ae.get(), stat.size_unchecked());
   ::archive_entry_set_mode(ae.get(), stat.mode_unchecked());
+  for (auto const& [name, value] : entry.user_xattrs) {
+    ::archive_entry_xattr_add_entry(ae.get(), std::string(name).c_str(),
+                                    value.data(), value.size());
+  }
 
   if (entry.symlink_target) {
 #ifdef _WIN32

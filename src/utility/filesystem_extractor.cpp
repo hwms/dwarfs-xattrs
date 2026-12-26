@@ -439,8 +439,13 @@ bool filesystem_extractor_<LoggerPolicy>::extract(
         if (entry.is_root()) {
           return std::nullopt;
         }
-        return filesystem_entry{.path = entry.unix_path(),
-                                .stat = fs.getattr(entry.inode())};
+        auto const inode = entry.inode();
+        filesystem_entry output{.path = entry.unix_path(),
+                                .stat = fs.getattr(inode)};
+        if (!opts.skip_xattrs && !matcher) {
+          output.user_xattrs = inode.user_xattrs();
+        }
+        return output;
       });
 
   if (!entries) {
@@ -460,6 +465,9 @@ bool filesystem_extractor_<LoggerPolicy>::extract(
 
     filesystem_entry output{.path = entry.unix_path(),
                             .stat = fs.getattr(inode)};
+    if (!opts.skip_xattrs && inode.is_regular_file()) {
+      output.user_xattrs = inode.user_xattrs();
+    }
 
     if (inode.is_symlink()) {
       std::error_code ec;
@@ -523,6 +531,12 @@ bool filesystem_extractor_<LoggerPolicy>::extract(
   }
 
   if (success) {
+    if (!opts.skip_xattrs && !matcher) {
+      auto const attrs = fs.root().inode().user_xattrs();
+      if (!attrs.empty()) {
+        writer_->set_root_xattrs(attrs);
+      }
+    }
     LOG_VERBOSE << "extraction finished without errors";
   }
 

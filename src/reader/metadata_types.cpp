@@ -74,6 +74,19 @@ inode_view::gid_type inode_view::getgid() const { return iv_->getgid(); }
 
 uint32_t inode_view::inode_num() const { return iv_->inode_num(); }
 
+std::vector<inode_view::user_xattr> inode_view::user_xattrs() const {
+  std::vector<user_xattr> result;
+  if (auto attrs = iv_->all_user_xattrs()) {
+    auto const ino = inode_num();
+    auto it = std::lower_bound(attrs->begin(), attrs->end(), ino,
+                               [](auto attr, auto id) { return attr.inode() < id; });
+    for (; it != attrs->end() && (*it).inode() == ino; ++it) {
+      result.emplace_back((*it).name(), (*it).value());
+    }
+  }
+  return result;
+}
+
 std::string dir_entry_view::name() const { return impl_->name(); }
 
 inode_view dir_entry_view::inode() const {

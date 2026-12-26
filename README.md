@@ -12,7 +12,38 @@ SPDX-License-Identifier: MIT
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/8663/badge)](https://www.bestpractices.dev/projects/8663)
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=mhx_dwarfs&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=mhx_dwarfs)
 
-# DwarFS
+# DwarFS with Linux user xattrs
+
+This fork adds opt-in storage of Linux `user.*` extended attributes. Use
+`mkdwarfs --xattrs` and the matching FUSE driver or disk extractor. The
+image contains the values directly, including binary and empty values.
+
+| Branch | Base and purpose |
+| --- | --- |
+| [main](https://github.com/hwms/dwarfs-xattrs/tree/main) | [mhx/dwarfs](https://github.com/mhx/dwarfs/commit/30ca02c9c9cff8a171c1dc386dce94201ddc4dd0) with user xattrs, including the native Linux disk writer |
+| [global-dedup](https://github.com/hwms/dwarfs-xattrs/tree/global-dedup) | [edsloter/mkdwarfs_mod](https://github.com/edsloter/mkdwarfs_mod/commit/78bbdd3cf23b6609a2de421faf9402448ef854fb) with user xattrs, global chunk deduplication and checkpoint fixes |
+| [blake3-xattr](https://github.com/hwms/dwarfs-xattrs/tree/blake3-xattr) | `main` plus optional, read-only `user.dwarfs.blake3` values on mounted files |
+
+Build from a Git clone with tags and the upstream dependencies. For the
+global deduplication branch, add `-DWITH_XATTR_READERS=ON` to the CMake
+command to include the driver and extractor.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_MAN_OPTION=OFF -DWITH_MAN_PAGES=OFF
+cmake --build build --parallel 4 --target mkdwarfs dwarfs-bin dwarfsextract
+mkdir source view restored
+printf 'example\n' > source/example
+setfattr -n user.note -v 'keep me' source/example
+build/mkdwarfs --xattrs -i source -o example.dwarfs
+build/dwarfs example.dwarfs view
+getfattr -n user.note view/example
+fusermount3 -u view
+build/dwarfsextract -i example.dwarfs -o restored
+getfattr -n user.note restored/example
+```
+
+See [compatibility and limits](#preserving-extended-attributes-in-dwarfs-images).
+The badges and release downloads above are for upstream DwarFS.
 
 The **D**eduplicating **W**arp-speed **A**dvanced **R**ead-only **F**ile **S**ystem.
 
@@ -991,13 +1022,29 @@ the default used by `par2create`) of the image are damaged.
 
 ### Preserving Extended Attributes in DwarFS Images
 
-Extended attributes are not currently supported. Any extended attributes
-stored in the source file system will not currently be preserved when
-building a DwarFS image using `mkdwarfs`.
+On Linux, `mkdwarfs --xattrs` captures readable `user.*` names and values
+from regular files and directories. Use a stable source tree. Attributes are
+stored per inode, so two files sharing content can have different values.
+The option excludes symlinks, special files, ACLs and other namespaces.
+Directory attributes are copied verbatim even if a filter omits children.
+
+The matching `dwarfs` exposes the attributes read-only. On Linux,
+`dwarfsextract` restores them by default, including attributes on the output
+directory for full restores. Use an empty target with xattr support or pass
+`--no-xattrs`. Pattern-based extraction omits directory attributes.
+
+The extension uses optional Frozen field 30000. Stock DwarFS 0.15.10 can
+check, mount and extract otherwise compatible images and ignores the new
+field. Stock `mkdwarfs --rebuild-metadata` drops it. The field is private to
+this fork. Upstream filesystem digests do not include these additional
+records. Compare attributes separately when validating a restore.
+
+Run `python3 test/user_xattrs_integration.py build` on Linux with FUSE 3,
+user xattrs and the stock DwarFS tools installed under `/usr/bin`.
 
 ### Extended Attributes exposed by the FUSE Driver
 
-That being said, the root inode of a mounted DwarFS image currently exposes
+The root inode of a mounted DwarFS image also exposes
 one or two extended attributes on Linux:
 
 ```

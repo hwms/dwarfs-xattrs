@@ -136,6 +136,32 @@ MappedFrozen<T> map_frozen(logger& lgr, std::span<uint8_t const> schema,
 
 MappedFrozen<thrift::metadata::metadata>
 check_frozen(MappedFrozen<thrift::metadata::metadata> meta) {
+  // Validate even on the fast mount path. Attribute names will be passed
+  // to the host filesystem by the extractor, and lookups use binary search.
+  if (auto attrs = meta.user_xattrs()) {
+    std::pair<uint32_t, std::string_view> previous{};
+    size_t list_size = 0;
+    for (auto attr : *attrs) {
+      auto const ino = attr.inode();
+      std::string_view const name = attr.name();
+      if (ino != previous.first) {
+        list_size = 0;
+      }
+      list_size += name.size() + 1;
+      if (ino >= meta.inodes().size() || !name.starts_with("user.") ||
+          name.size() <= 5 || name.size() > 255 || name.contains('\0') ||
+          attr.value().size() > 65536 || list_size > 65536 ||
+          std::pair{ino, name} <= previous) {
+        DWARFS_THROW(runtime_error, "invalid or unsorted user xattr table");
+      }
+      auto const mode = meta.modes().at(meta.inodes()[ino].mode_index());
+      auto const type = posix_file_type::from_mode(mode);
+      if (type != posix_file_type::regular && type != posix_file_type::directory) {
+        DWARFS_THROW(runtime_error, "user xattr on unsupported inode type");
+      }
+      previous = {ino, name};
+    }
+  }
   if (meta.features()) {
     auto unsupported = feature_set::get_unsupported(meta.features()->thaw());
     if (!unsupported.empty()) {
