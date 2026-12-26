@@ -35,5 +35,7 @@ namespace dwarfs::tool {
 struct iolayer;
 
 int mkdwarfs_main(int argc, sys_char** argv, iolayer const& iol);
+int dwarfs_main(int argc, sys_char** argv, iolayer const& iol);
+int dwarfsextract_main(int argc, sys_char** argv, iolayer const& iol);
 
 } // namespace dwarfs::tool
